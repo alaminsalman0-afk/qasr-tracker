@@ -160,10 +160,9 @@ jobs:
       - name: Build Split APK (arm64-v8a)
         run: flutter build apk --release --target-platform android-arm64
 
-   - name: Upload APK
-     uses: actions/upload-artifact@v4
-     with:
-       name: qasr-tracker-apk
-       path: build/app/outputs/flutter-apk/*.apk
-       if-no-files-found: error
-
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: qasr-tracker-apk
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
