@@ -48,54 +48,112 @@ jobs:
           p.write_text(text, encoding="utf-8")
           '
 
-      - name: Add Android Home Screen Widget
+      - name: Add Resizable Themed Android Home Screen Widget
         run: |
           mkdir -p android/app/src/main/res/layout
           mkdir -p android/app/src/main/res/xml
+          mkdir -p android/app/src/main/res/drawable
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_bg_emerald.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <gradient android:startColor="#0B5D56" android:endColor="#137A70" android:angle="315"/>
+                      <corners android:radius="20dp"/>
+                  </shape>
+              </item>
+              <item android:top="16dp" android:left="12dp" android:right="12dp" android:bottom="-28dp">
+                  <shape android:shape="oval">
+                      <solid android:color="#22A7F3D0"/>
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_bg_sandstone.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <gradient android:startColor="#7C4A21" android:endColor="#B45309" android:angle="315"/>
+                      <corners android:radius="20dp"/>
+                  </shape>
+              </item>
+              <item android:top="16dp" android:left="12dp" android:right="12dp" android:bottom="-28dp">
+                  <shape android:shape="oval">
+                      <solid android:color="#22FDE68A"/>
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_bg_midnight.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <gradient android:startColor="#0F2942" android:endColor="#1E4D6B" android:angle="315"/>
+                      <corners android:radius="20dp"/>
+                  </shape>
+              </item>
+              <item android:top="16dp" android:left="12dp" android:right="12dp" android:bottom="-28dp">
+                  <shape android:shape="oval">
+                      <solid android:color="#2293C5FD"/>
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
 
           cat << 'EOF' > android/app/src/main/res/layout/qasr_widget.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root"
               android:layout_width="match_parent"
               android:layout_height="match_parent"
-              android:orientation="vertical"
-              android:padding="12dp"
-              android:gravity="center"
-              android:background="#0B5D56">
+              android:background="@drawable/widget_bg_emerald"
+              android:padding="10dp">
 
-              <TextView
-                  android:layout_width="wrap_content"
-                  android:layout_height="wrap_content"
-                  android:text="Qasr &amp; Mukim"
-                  android:textColor="#CCFBF1"
-                  android:textSize="11sp" />
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:orientation="vertical"
+                  android:gravity="center">
 
-              <TextView
-                  android:id="@+id/widget_status"
-                  android:layout_width="wrap_content"
-                  android:layout_height="wrap_content"
-                  android:text="Mukim"
-                  android:textColor="#FFFFFF"
-                  android:textSize="16sp"
-                  android:textStyle="bold"
-                  android:layout_marginTop="4dp" />
+                  <TextView
+                      android:id="@+id/widget_status"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="Mukim"
+                      android:textColor="#FFFFFF"
+                      android:textSize="15sp"
+                      android:textStyle="bold"
+                      android:maxLines="1"
+                      android:ellipsize="end" />
 
-              <TextView
-                  android:id="@+id/widget_distance"
-                  android:layout_width="wrap_content"
-                  android:layout_height="wrap_content"
-                  android:text="0.00 km"
-                  android:textColor="#E2E8F0"
-                  android:textSize="13sp"
-                  android:layout_marginTop="2dp" />
-          </LinearLayout>
+                  <TextView
+                      android:id="@+id/widget_distance"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="0.00 km"
+                      android:textColor="#E6F4F1"
+                      android:textSize="12sp"
+                      android:maxLines="1"
+                      android:ellipsize="end"
+                      android:layout_marginTop="2dp" />
+              </LinearLayout>
+          </FrameLayout>
           EOF
 
           cat << 'EOF' > android/app/src/main/res/xml/qasr_widget_info.xml
           <?xml version="1.0" encoding="utf-8"?>
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:minWidth="140dp"
-              android:minHeight="70dp"
+              android:minWidth="110dp"
+              android:minHeight="56dp"
+              android:minResizeWidth="110dp"
+              android:minResizeHeight="56dp"
+              android:targetCellWidth="2"
+              android:targetCellHeight="1"
               android:updatePeriodMillis="1800000"
               android:initialLayout="@layout/qasr_widget"
               android:resizeMode="horizontal|vertical"
@@ -120,20 +178,43 @@ jobs:
           import android.appwidget.AppWidgetManager
           import android.appwidget.AppWidgetProvider
           import android.content.Context
+          import android.os.Bundle
+          import android.util.TypedValue
           import android.widget.RemoteViews
 
           class QasrWidgetProvider : AppWidgetProvider() {{
               override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {{
+                  for (appWidgetId in appWidgetIds) {{
+                      renderWidget(context, appWidgetManager, appWidgetId, appWidgetManager.getAppWidgetOptions(appWidgetId))
+                  }}
+              }}
+
+              override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {{
+                  renderWidget(context, appWidgetManager, appWidgetId, newOptions)
+              }}
+
+              private fun renderWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, options: Bundle?) {{
                   val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
                   val status = prefs.getString("flutter.widget_status", "Open App") ?: "Open App"
                   val distance = prefs.getString("flutter.widget_distance", "--") ?: "--"
+                  val theme = prefs.getString("flutter.widget_theme", "emerald") ?: "emerald"
 
-                  for (appWidgetId in appWidgetIds) {{
-                      val views = RemoteViews(context.packageName, R.layout.qasr_widget)
-                      views.setTextViewText(R.id.widget_status, status)
-                      views.setTextViewText(R.id.widget_distance, distance)
-                      appWidgetManager.updateAppWidget(appWidgetId, views)
+                  val bgRes = when (theme) {{
+                      "sandstone" -> R.drawable.widget_bg_sandstone
+                      "midnight" -> R.drawable.widget_bg_midnight
+                      else -> R.drawable.widget_bg_emerald
                   }}
+
+                  val minHeight = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) ?: 70
+                  val isCompact = minHeight < 68
+
+                  val views = RemoteViews(context.packageName, R.layout.qasr_widget)
+                  views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
+                  views.setTextViewText(R.id.widget_status, status)
+                  views.setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_SP, if (isCompact) 13f else 16f)
+                  views.setTextViewText(R.id.widget_distance, distance)
+                  views.setViewVisibility(R.id.widget_distance, if (isCompact) android.view.View.GONE else android.view.View.VISIBLE)
+                  appWidgetManager.updateAppWidget(appWidgetId, views)
               }}
           }}
           """
