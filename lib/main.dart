@@ -1,0 +1,230 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  runApp(const QasrTrackerApp());
+}
+
+class QasrTrackerApp extends StatelessWidget {
+  const QasrTrackerApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'কসর ও মুকিম ট্র্যাকার',
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0F766E)),
+        useMaterial3: true,
+      ),
+      home: const TrackerHomePage(),
+    );
+  }
+}
+
+class TrackerHomePage extends StatefulWidget {
+  const TrackerHomePage({super.key});
+
+  @override
+  State<TrackerHomePage> createState() => _TrackerHomePageState();
+}
+
+class _TrackerHomePageState extends State<TrackerHomePage> {
+  double? homeLat;
+  double? homeLng;
+  double? roadDistanceKm;
+  bool stayLessThan15Days = true;
+  bool loading = false;
+  String statusMessage = 'লোকেশন চেক করুন';
+
+  static const double safarThresholdKm = 77.25;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedData();
+  }
+
+  Future<void> _loadSavedData() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      homeLat = prefs.getDouble('home_lat');
+      homeLng = prefs.getDouble('home_lng');
+      stayLessThan15Days = prefs.getBool('stay_less_15') ?? true;
+    });
+    if (homeLat != null && homeLng != null) {
+      await _calculateDistance();
+    }
+  }
+
+  Future<bool> _ensureLocationPermission() async {
+    final enabled = await Geolocator.isLocationServiceEnabled();
+    if (!enabled) {
+      setState(() => statusMessage = 'ফোনের Location চালু করুন');
+      return false;
+    }
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      setState(() => statusMessage = 'লোকেশন পারমিশন প্রয়োজন');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _setHomeLocation() async {
+    if (!await _ensureLocationPermission()) return;
+    setState(() => loading = true);
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble('home_lat', pos.latitude);
+      await prefs.setDouble('home_lng', pos.longitude);
+      setState(() {
+        homeLat = pos.latitude;
+        homeLng = pos.longitude;
+      });
+      await _calculateDistance();
+    } finally {
+      setState(() => loading = false);
+    }
+  }
+
+  Future<void> _calculateDistance() async {
+    if (homeLat == null || homeLng == null) {
+      setState(() => statusMessage = 'আগে বাড়ির ঠিকানা (ওয়াতনে আসলি) সেট করুন');
+      return;
+    }
+    if (!await _ensureLocationPermission()) return;
+
+    setState(() {
+      loading = true;
+      statusMessage = 'সড়কপথের দূরত্ব হিসাব হচ্ছে...';
+    });
+
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      );
+      final url = Uri.parse(
+        'https://router.project-osrm.org/route/v1/driving/$homeLng,$homeLat;${pos.longitude},${pos.latitude}?overview=false',
+      );
+      final res = await http.get(url);
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final routes = data['routes'] as List<dynamic>?;
+        if (routes != null && routes.isNotEmpty) {
+          final meters = (routes[0]['distance'] as num).toDouble();
+          setState(() {
+            roadDistanceKm = meters / 1000.0;
+            statusMessage = 'আপডেট সম্পন্ন';
+          });
+          return;
+        }
+      }
+      setState(() => statusMessage = 'রুট ডাটা পাওয়া যায়নি');
+    } catch (_) {
+      setState(() => statusMessage = 'ইন্টারনেট সংযোগ চেক করুন');
+    } finally {
+      setState(() => loading = false);
+    }
+  }
+
+  Future<void> _toggleStayIntent(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('stay_less_15', value);
+    setState(() => stayLessThan15Days = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dist = roadDistanceKm ?? 0;
+    final isMusafir = dist >= safarThresholdKm && stayLessThan15Days;
+    final remaining = (78.0 - dist) > 0 ? (78.0 - dist) : 0.0;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('কসর ও মুকিম ট্র্যাকার')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: isMusafir ? const Color(0xFFFEF3C7) : const Color(0xFFDCFCE7),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    roadDistanceKm == null
+                        ? 'অপেক্ষমাণ'
+                        : (isMusafir ? 'মুসাফির (কসর পড়ুন)' : 'মুকিম (পূর্ণ নামাজ)'),
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    roadDistanceKm == null
+                        ? statusMessage
+                        : (isMusafir
+                            ? 'যোহর, আসর ও এশার ফরজ ২ রাকাত'
+                            : 'নিয়মিত পূর্ণ নামাজ আদায় করুন'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Card(
+              child: ListTile(
+                title: const Text('সড়কপথে দূরত্ব'),
+                trailing: Text(
+                  roadDistanceKm == null ? '--' : '${dist.toStringAsFixed(2)} কিমি',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+              ),
+            ),
+            Card(
+              child: ListTile(
+                title: const Text('৭৮ কিমি হতে বাকি'),
+                trailing: Text(
+                  roadDistanceKm == null ? '--' : '${remaining.toStringAsFixed(2)} কিমি',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+              ),
+            ),
+            SwitchListTile(
+              title: const Text('গন্তব্যে ১৫ দিনের কম থাকব'),
+              value: stayLessThan15Days,
+              onChanged: _toggleStayIntent,
+            ),
+            const Spacer(),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: loading ? null : _setHomeLocation,
+                child: const Text('বর্তমান স্থানকে বাড়ি (ওয়াতনে আসলি) সেট করুন'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: loading ? null : _calculateDistance,
+                child: Text(loading ? 'হিসাব হচ্ছে...' : 'এখনকার দূরত্ব আপডেট করুন'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
