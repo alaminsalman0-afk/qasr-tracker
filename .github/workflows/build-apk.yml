@@ -31,6 +31,42 @@ jobs:
             flutter create --platforms=android .
           fi
 
+      - name: Ensure pubspec dependencies and Android minSdk
+        run: |
+          python3 - << 'EOF'
+          from pathlib import Path
+          import re
+
+          pubspec = Path("pubspec.yaml")
+          if pubspec.exists():
+              text = pubspec.read_text(encoding="utf-8")
+              deps = {
+                  "geolocator": "^13.0.1",
+                  "http": "^1.2.2",
+                  "shared_preferences": "^2.3.2",
+              }
+              for pkg, ver in deps.items():
+                  if not re.search(rf"^\s*{pkg}\s*:", text, re.MULTILINE):
+                      if "dependencies:" in text:
+                          text = re.sub(
+                              r"(dependencies:\s*\n)",
+                              rf"\1  {pkg}: {ver}\n",
+                              text,
+                              count=1,
+                          )
+              pubspec.write_text(text, encoding="utf-8")
+
+          for gradle_path in [
+              Path("android/app/build.gradle"),
+              Path("android/app/build.gradle.kts"),
+          ]:
+              if gradle_path.exists():
+                  g = gradle_path.read_text(encoding="utf-8")
+                  g = re.sub(r"minSdk\s*=?\s*\d+", "minSdk = 21", g)
+                  g = re.sub(r"minSdkVersion\s+\d+", "minSdkVersion 21", g)
+                  gradle_path.write_text(g, encoding="utf-8")
+          EOF
+
       - name: Configure AndroidManifest permissions and app name
         run: |
           python3 - << 'EOF'
