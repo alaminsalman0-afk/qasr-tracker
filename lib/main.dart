@@ -50,6 +50,19 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
     _loadSavedData();
   }
 
+  Future<void> _syncWidgetPrefs(SharedPreferences prefs, double distKm) async {
+    final hasHome = homeLat != null && homeLng != null;
+    final isMusafir = hasHome && distKm >= safarThresholdKm && stayLessThan15Days;
+    await prefs.setString(
+      'widget_status',
+      !hasHome ? 'বাড়ি সেট করুন' : (isMusafir ? 'মুসাফির (কসর)' : 'মুকিম (পূর্ণ)'),
+    );
+    await prefs.setString(
+      'widget_distance',
+      hasHome ? '${distKm.toStringAsFixed(2)} কিমি' : '-- কিমি',
+    );
+  }
+
   Future<void> _loadSavedData() async {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
@@ -62,6 +75,8 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
     });
     if (homeLat != null && homeLng != null) {
       await _calculateDistance();
+    } else {
+      await _syncWidgetPrefs(prefs, 0.0);
     }
   }
 
@@ -104,6 +119,7 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
         roadDistanceKm = 0.0;
         statusMessage = 'ওয়াতনে আসলি (বাড়ি) সেভ হয়েছে';
       });
+      await _syncWidgetPrefs(prefs, 0.0);
     } catch (_) {
       setState(() => statusMessage = 'লোকেশন আনা যায়নি');
     } finally {
@@ -121,6 +137,7 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
       roadDistanceKm = null;
       statusMessage = 'বাড়ির লোকেশন রিসেট হয়েছে';
     });
+    await _syncWidgetPrefs(prefs, 0.0);
   }
 
   Future<void> _calculateDistance() async {
@@ -151,10 +168,13 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
         final routes = data['routes'] as List<dynamic>?;
         if (routes != null && routes.isNotEmpty) {
           final meters = (routes[0]['distance'] as num).toDouble();
+          final distKm = meters / 1000.0;
+          final prefs = await SharedPreferences.getInstance();
           setState(() {
-            roadDistanceKm = meters / 1000.0;
+            roadDistanceKm = distKm;
             statusMessage = 'আপডেট সম্পন্ন';
           });
+          await _syncWidgetPrefs(prefs, distKm);
           return;
         }
       }
@@ -170,13 +190,15 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('stay_less_15', value);
     setState(() => stayLessThan15Days = value);
+    await _syncWidgetPrefs(prefs, roadDistanceKm ?? 0.0);
   }
 
   @override
   Widget build(BuildContext context) {
     final hasHome = homeLat != null && homeLng != null;
     final dist = roadDistanceKm ?? 0;
-    final isMusafir = hasHome && roadDistanceKm != null && dist >= safarThresholdKm && stayLessThan15Days;
+    final isMusafir =
+        hasHome && roadDistanceKm != null && dist >= safarThresholdKm && stayLessThan15Days;
     final remaining = (78.0 - dist) > 0 ? (78.0 - dist) : 0.0;
 
     return Scaffold(
