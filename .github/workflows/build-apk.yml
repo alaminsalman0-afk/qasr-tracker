@@ -1,0 +1,62 @@
+name: Build Flutter APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure Android project exists
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android .
+          fi
+
+      - name: Add location permissions to AndroidManifest
+        run: |
+          python3 -c '
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          text = p.read_text(encoding="utf-8")
+          perms = [
+              "<uses-permission android:name=\"android.permission.INTERNET\"/>",
+              "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>",
+              "<uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\"/>",
+          ]
+          for perm in perms:
+              if perm not in text:
+                  text = text.replace("<manifest ", "<manifest ", 1)
+                  text = text.replace("<application", perm + "\n    <application", 1)
+          p.write_text(text, encoding="utf-8")
+          '
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: qasr-tracker-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
