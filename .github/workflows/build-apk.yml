@@ -61,20 +61,20 @@ jobs:
               android:orientation="vertical"
               android:padding="12dp"
               android:gravity="center"
-              android:background="#0F766E">
+              android:background="#0B5D56">
 
               <TextView
                   android:layout_width="wrap_content"
                   android:layout_height="wrap_content"
-                  android:text="কসর ও মুকিম"
+                  android:text="Qasr &amp; Mukim"
                   android:textColor="#CCFBF1"
-                  android:textSize="12sp" />
+                  android:textSize="11sp" />
 
               <TextView
                   android:id="@+id/widget_status"
                   android:layout_width="wrap_content"
                   android:layout_height="wrap_content"
-                  android:text="মুকিম (পূর্ণ)"
+                  android:text="Mukim"
                   android:textColor="#FFFFFF"
                   android:textSize="16sp"
                   android:textStyle="bold"
@@ -84,7 +84,7 @@ jobs:
                   android:id="@+id/widget_distance"
                   android:layout_width="wrap_content"
                   android:layout_height="wrap_content"
-                  android:text="০.০০ কিমি"
+                  android:text="0.00 km"
                   android:textColor="#E2E8F0"
                   android:textSize="13sp"
                   android:layout_marginTop="2dp" />
@@ -125,8 +125,8 @@ jobs:
           class QasrWidgetProvider : AppWidgetProvider() {{
               override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {{
                   val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-                  val status = prefs.getString("flutter.widget_status", "অ্যাপ ওপেন করুন") ?: "অ্যাপ ওপেন করুন"
-                  val distance = prefs.getString("flutter.widget_distance", "-- কিমি") ?: "-- কিমি"
+                  val status = prefs.getString("flutter.widget_status", "Open App") ?: "Open App"
+                  val distance = prefs.getString("flutter.widget_distance", "--") ?: "--"
 
                   for (appWidgetId in appWidgetIds) {{
                       val views = RemoteViews(context.packageName, R.layout.qasr_widget)
@@ -157,11 +157,11 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Build Split APK (arm64-v8a)
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: qasr-tracker-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-arm64-release.apk
