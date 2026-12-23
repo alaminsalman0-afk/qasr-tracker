@@ -44,9 +44,114 @@ jobs:
           ]
           for perm in perms:
               if perm not in text:
-                  text = text.replace("<manifest ", "<manifest ", 1)
                   text = text.replace("<application", perm + "\n    <application", 1)
           p.write_text(text, encoding="utf-8")
+          '
+
+      - name: Add Android Home Screen Widget
+        run: |
+          mkdir -p android/app/src/main/res/layout
+          mkdir -p android/app/src/main/res/xml
+
+          cat << 'EOF' > android/app/src/main/res/layout/qasr_widget.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="12dp"
+              android:gravity="center"
+              android:background="#0F766E">
+
+              <TextView
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="কসর ও মুকিম"
+                  android:textColor="#CCFBF1"
+                  android:textSize="12sp" />
+
+              <TextView
+                  android:id="@+id/widget_status"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="মুকিম (পূর্ণ)"
+                  android:textColor="#FFFFFF"
+                  android:textSize="16sp"
+                  android:textStyle="bold"
+                  android:layout_marginTop="4dp" />
+
+              <TextView
+                  android:id="@+id/widget_distance"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="০.০০ কিমি"
+                  android:textColor="#E2E8F0"
+                  android:textSize="13sp"
+                  android:layout_marginTop="2dp" />
+          </LinearLayout>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/xml/qasr_widget_info.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="140dp"
+              android:minHeight="70dp"
+              android:updatePeriodMillis="1800000"
+              android:initialLayout="@layout/qasr_widget"
+              android:resizeMode="horizontal|vertical"
+              android:widgetCategory="home_screen" />
+          EOF
+
+          python3 -c '
+          import re
+          from pathlib import Path
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          manifest = manifest_path.read_text(encoding="utf-8")
+
+          pkg_match = re.search(r"package=\"([^\"]+)\"", manifest)
+          pkg = pkg_match.group(1) if pkg_match else "com.example.qasr_tracker"
+          pkg_path = pkg.replace(".", "/")
+
+          kt_dir = Path(f"android/app/src/main/kotlin/{pkg_path}")
+          kt_dir.mkdir(parents=True, exist_ok=True)
+
+          kt_code = f"""package {pkg}
+
+          import android.appwidget.AppWidgetManager
+          import android.appwidget.AppWidgetProvider
+          import android.content.Context
+          import android.widget.RemoteViews
+
+          class QasrWidgetProvider : AppWidgetProvider() {{
+              override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {{
+                  val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                  val status = prefs.getString("flutter.widget_status", "অ্যাপ ওপেন করুন") ?: "অ্যাপ ওপেন করুন"
+                  val distance = prefs.getString("flutter.widget_distance", "-- কিমি") ?: "-- কিমি"
+
+                  for (appWidgetId in appWidgetIds) {{
+                      val views = RemoteViews(context.packageName, R.layout.qasr_widget)
+                      views.setTextViewText(R.id.widget_status, status)
+                      views.setTextViewText(R.id.widget_distance, distance)
+                      appWidgetManager.updateAppWidget(appWidgetId, views)
+                  }}
+              }}
+          }}
+          """
+          (kt_dir / "QasrWidgetProvider.kt").write_text(kt_code, encoding="utf-8")
+
+          receiver = """
+                  <receiver android:name=".QasrWidgetProvider" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/qasr_widget_info" />
+                  </receiver>
+          """
+          if "QasrWidgetProvider" not in manifest:
+              manifest = manifest.replace("</application>", receiver + "\n    </application>", 1)
+              manifest_path.write_text(manifest, encoding="utf-8")
           '
 
       - name: Get dependencies
