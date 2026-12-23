@@ -140,7 +140,7 @@ class _QasrTrackerAppState extends State<QasrTrackerApp> {
     final isRtl = _lang == AppLang.ar;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Qasr & Mukim',
+      title: 'কসর ও মুকিম',
       theme: ThemeData(
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFFF4F7F6),
@@ -270,7 +270,7 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
   String _fmtDist(double km) {
     final val = _region.useMiles ? km * 0.621371 : km;
     final unit = _region.useMiles ? _t('mi') : _t('km');
-    return '${val.toStringAsFixed(2)}$unit';
+    return '${val.toStringAsFixed(2)} $unit';
   }
 
   @override
@@ -331,4 +331,451 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
     final patterns = [
       RegExp(r'@(-?\d+\.\d+),\s*(-?\d+\.\d+)'),
       RegExp(r'[?&](?:q|query|ll)=(-?\d+\.\d+),\s*(-?\d+\.\d+)'),
-      RegExp(r'(-?\d{1,2}\.\d+)\s*
+      RegExp(r'(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)'),
+    ];
+    for (final r in patterns) {
+      final m = r.firstMatch(raw);
+      if (m != null) {
+        final lat = double.tryParse(m.group(1)!);
+        final lng = double.tryParse(m.group(2)!);
+        if (lat != null && lng != null && lat.abs() <= 90 && lng.abs() <= 180) {
+          return (lat, lng);
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<void> _setHomeFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.textPlain);
+    final text = data?.text?.trim() ?? '';
+    final parsed = _parseLatLng(text);
+    if (parsed == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_t('bad_link'))));
+      return;
+    }
+    await _saveHome(
+      parsed.$1,
+      parsed.$2,
+      'Maps (${parsed.$1.toStringAsFixed(4)}, ${parsed.$2.toStringAsFixed(4)})',
+    );
+  }
+
+  Future<bool> _ensurePerm() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      setState(() => statusKey = 'loc_off');
+      return false;
+    }
+    var p = await Geolocator.checkPermission();
+    if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
+    if (p == LocationPermission.denied || p == LocationPermission.deniedForever) {
+      setState(() => statusKey = 'perm_denied');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _setHomeGps() async {
+    if (!await _ensurePerm()) return;
+    setState(() {
+      loading = true;
+      statusKey = 'updating';
+    });
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      );
+      await _saveHome(
+        pos.latitude,
+        pos.longitude,
+        'GPS (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})',
+      );
+    } catch (_) {
+      setState(() {
+        loading = false;
+        statusKey = 'net_err';
+      });
+    }
+  }
+
+  Future<void> _clearHome() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('home_lat');
+    await prefs.remove('home_lng');
+    await prefs.remove('home_label');
+    setState(() {
+      homeLat = null;
+      homeLng = null;
+      homeLabel = null;
+      roadDistanceKm = null;
+      statusKey = 'need_home';
+    });
+    await _syncWidget(prefs, 0);
+  }
+
+  Future<void> _updateDistance() async {
+    if (homeLat == null || homeLng == null) {
+      setState(() => statusKey = 'need_home');
+      return;
+    }
+    if (!await _ensurePerm()) return;
+    setState(() {
+      loading = true;
+      statusKey = 'updating';
+    });
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      );
+      final url = Uri.parse(
+        'https://router.project-osrm.org/route/v1/driving/$homeLng,$homeLat;${pos.longitude},${pos.latitude}?overview=false',
+      );
+      final res = await http.get(url);
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final routes = data['routes'] as List<dynamic>?;
+        if (routes != null && routes.isNotEmpty) {
+          final km = (routes[0]['distance'] as num).toDouble() / 1000.0;
+          final prefs = await SharedPreferences.getInstance();
+          setState(() {
+            roadDistanceKm = km;
+            statusKey = 'done';
+          });
+          await _syncWidget(prefs, km);
+          return;
+        }
+      }
+      setState(() => statusKey = 'net_err');
+    } catch (_) {
+      setState(() => statusKey = 'net_err');
+    } finally {
+      setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasHome = homeLat != null && homeLng != null;
+    final dist = roadDistanceKm ?? 0;
+    final isMusafir =
+        hasHome && roadDistanceKm != null && dist >= _region.thresholdKm && stayLessThan15Days;
+    final progress = (dist / _region.thresholdKm).clamp(0.0, 1.0);
+    final spec = _theme;
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: spec.primary,
+        foregroundColor: Colors.white,
+        title: Text(_t('title'), style: const TextStyle(fontWeight: FontWeight.w600)),
+        actions: [
+          PopupMenuButton<AppLang>(
+            icon: const Icon(Icons.translate),
+            onSelected: (lang) async {
+              widget.onLangChanged(lang);
+              final prefs = await SharedPreferences.getInstance();
+              await _syncWidget(prefs, roadDistanceKm ?? 0);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: AppLang.bn, child: Text('বাংলা')),
+              PopupMenuItem(value: AppLang.en, child: Text('English')),
+              PopupMenuItem(value: AppLang.ar, child: Text('العربية')),
+            ],
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: CustomPaint(painter: _MosqueBackdropPainter(spec.primary.withValues(alpha: 0.06))),
+          ),
+          ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: Container(
+                  padding: const EdgeInsets.all(22),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: isMusafir
+                          ? [const Color(0xFF78350F), const Color(0xFFB45309)]
+                          : [spec.primary, spec.secondary],
+                    ),
+                  ),
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter: _MosqueSilhouettePainter(spec.accent.withValues(alpha: 0.16)),
+                        ),
+                      ),
+                      Column(
+                        children: [
+                          Text(
+                            !hasHome ? _t('need_home') : (isMusafir ? _t('musafir') : _t('mukim')),
+                            style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            !hasHome ? _t(statusKey) : (isMusafir ? _t('qasr_hint') : _t('mukim_hint')),
+                            style: TextStyle(color: spec.textSub, fontSize: 13),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 18),
+                          Text(
+                            hasHome ? _fmtDist(dist) : '--',
+                            style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(_t('distance'), style: TextStyle(color: spec.textSub, fontSize: 12)),
+                          const SizedBox(height: 14),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: LinearProgressIndicator(
+                              value: hasHome ? progress : 0,
+                              minHeight: 7,
+                              backgroundColor: Colors.white24,
+                              valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              _CardBox(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.mosque_outlined, color: spec.primary),
+                        const SizedBox(width: 10),
+                        Text(_t('theme'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: kThemes.map((t) {
+                        final selected = t.id == widget.themeId;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () async {
+                                widget.onThemeChanged(t.id);
+                                final prefs = await SharedPreferences.getInstance();
+                                await _syncWidget(prefs, roadDistanceKm ?? 0);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                                decoration: BoxDecoration(
+                                  color: t.primary,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: selected ? Colors.amber : Colors.transparent,
+                                    width: 2.5,
+                                  ),
+                                ),
+                                child: Text(
+                                  t.label(widget.lang),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              _CardBox(
+                child: Row(
+                  children: [
+                    Icon(Icons.public, color: spec.primary),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(_t('region'), overflow: TextOverflow.ellipsis)),
+                    const SizedBox(width: 8),
+                    DropdownButton<String>(
+                      value: regionCode,
+                      underline: const SizedBox.shrink(),
+                      items: kRegions
+                          .map((r) => DropdownMenuItem(value: r.code, child: Text(r.label(widget.lang))))
+                          .toList(),
+                      onChanged: (val) async {
+                        if (val == null) return;
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.setString('region_code', val);
+                        setState(() => regionCode = val);
+                        await _syncWidget(prefs, roadDistanceKm ?? 0);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              _CardBox(
+                child: Row(
+                  children: [
+                    Icon(Icons.home_outlined, color: spec.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_t('home'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                          Text(
+                            hasHome
+                                ? (homeLabel ?? '${homeLat!.toStringAsFixed(4)}, ${homeLng!.toStringAsFixed(4)}')
+                                : _t('not_set'),
+                            style: const TextStyle(fontSize: 12, color: Colors.black54),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (hasHome)
+                      TextButton(onPressed: loading ? null : _clearHome, child: Text(_t('reset'))),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              _CardBox(
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_t('under_15')),
+                  value: stayLessThan15Days,
+                  onChanged: (v) async {
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setBool('stay_less_15', v);
+                    setState(() => stayLessThan15Days = v);
+                    await _syncWidget(prefs, roadDistanceKm ?? 0);
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: loading ? null : _setHomeGps,
+                icon: const Icon(Icons.my_location),
+                label: Text(_t('set_home_gps')),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: loading ? null : _setHomeFromClipboard,
+                icon: const Icon(Icons.content_paste_go),
+                label: Text(_t('paste_maps')),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _t('maps_guide'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: Colors.black54),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: loading ? null : _updateDistance,
+                icon: const Icon(Icons.sync),
+                label: Text(loading ? _t('updating') : _t('update')),
+                style: FilledButton.styleFrom(
+                  backgroundColor: spec.primary,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '${_t('threshold_note')}  •  ${_t(statusKey)}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CardBox extends StatelessWidget {
+  final Widget child;
+  const _CardBox({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.95),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8E6)),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _MosqueSilhouettePainter extends CustomPainter {
+  final Color color;
+  _MosqueSilhouettePainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    final baseY = size.height;
+
+    final dome = Path()
+      ..moveTo(0, baseY)
+      ..lineTo(0, baseY * 0.65)
+      ..quadraticBezierTo(size.width * 0.25, baseY * 0.22, size.width * 0.5, baseY * 0.22)
+      ..quadraticBezierTo(size.width * 0.75, baseY * 0.22, size.width, baseY * 0.65)
+      ..lineTo(size.width, baseY)
+      ..close();
+    canvas.drawPath(dome, paint);
+
+    canvas.drawRect(Rect.fromLTWH(size.width * 0.08, baseY * 0.28, 10, baseY * 0.72), paint);
+    canvas.drawRect(Rect.fromLTWH(size.width * 0.90, baseY * 0.28, 10, baseY * 0.72), paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _MosqueSilhouettePainter oldDelegate) => oldDelegate.color != color;
+}
+
+class _MosqueBackdropPainter extends CustomPainter {
+  final Color color;
+  _MosqueBackdropPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+
+    const step = 96.0;
+    for (double y = 0; y < size.height + step; y += step) {
+      for (double x = 0; x < size.width + step; x += step) {
+        final rect = Rect.fromLTWH(x + 12, y + 18, step - 24, step - 24);
+        canvas.drawArc(rect, math.pi, math.pi, false, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MosqueBackdropPainter oldDelegate) => oldDelegate.color != color;
+}
