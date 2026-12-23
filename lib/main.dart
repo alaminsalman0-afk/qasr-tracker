@@ -35,10 +35,12 @@ class TrackerHomePage extends StatefulWidget {
 class _TrackerHomePageState extends State<TrackerHomePage> {
   double? homeLat;
   double? homeLng;
+  double? currentLat;
+  double? currentLng;
   double? roadDistanceKm;
   bool stayLessThan15Days = true;
   bool loading = false;
-  String statusMessage = 'লোকেশন চেক করুন';
+  String statusMessage = 'আগে বাড়ি (ওয়াতনে আসলি) সেট করুন';
 
   static const double safarThresholdKm = 77.25;
 
@@ -54,6 +56,9 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
       homeLat = prefs.getDouble('home_lat');
       homeLng = prefs.getDouble('home_lng');
       stayLessThan15Days = prefs.getBool('stay_less_15') ?? true;
+      if (homeLat == null || homeLng == null) {
+        statusMessage = 'বাড়ি সেট করা নেই — বাড়িতে থাকলে সেট করুন';
+      }
     });
     if (homeLat != null && homeLng != null) {
       await _calculateDistance();
@@ -80,7 +85,10 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
 
   Future<void> _setHomeLocation() async {
     if (!await _ensureLocationPermission()) return;
-    setState(() => loading = true);
+    setState(() {
+      loading = true;
+      statusMessage = 'বাড়ির লোকেশন সেভ হচ্ছে...';
+    });
     try {
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
@@ -91,11 +99,28 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
       setState(() {
         homeLat = pos.latitude;
         homeLng = pos.longitude;
+        currentLat = pos.latitude;
+        currentLng = pos.longitude;
+        roadDistanceKm = 0.0;
+        statusMessage = 'ওয়াতনে আসলি (বাড়ি) সেভ হয়েছে';
       });
-      await _calculateDistance();
+    } catch (_) {
+      setState(() => statusMessage = 'লোকেশন আনা যায়নি');
     } finally {
       setState(() => loading = false);
     }
+  }
+
+  Future<void> _clearHomeLocation() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('home_lat');
+    await prefs.remove('home_lng');
+    setState(() {
+      homeLat = null;
+      homeLng = null;
+      roadDistanceKm = null;
+      statusMessage = 'বাড়ির লোকেশন রিসেট হয়েছে';
+    });
   }
 
   Future<void> _calculateDistance() async {
@@ -114,6 +139,9 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
       );
+      currentLat = pos.latitude;
+      currentLng = pos.longitude;
+
       final url = Uri.parse(
         'https://router.project-osrm.org/route/v1/driving/$homeLng,$homeLat;${pos.longitude},${pos.latitude}?overview=false',
       );
@@ -146,13 +174,14 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
 
   @override
   Widget build(BuildContext context) {
+    final hasHome = homeLat != null && homeLng != null;
     final dist = roadDistanceKm ?? 0;
-    final isMusafir = dist >= safarThresholdKm && stayLessThan15Days;
+    final isMusafir = hasHome && roadDistanceKm != null && dist >= safarThresholdKm && stayLessThan15Days;
     final remaining = (78.0 - dist) > 0 ? (78.0 - dist) : 0.0;
 
     return Scaffold(
       appBar: AppBar(title: const Text('কসর ও মুকিম ট্র্যাকার')),
-      body: Padding(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
@@ -166,14 +195,16 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
               child: Column(
                 children: [
                   Text(
-                    roadDistanceKm == null
-                        ? 'অপেক্ষমাণ'
-                        : (isMusafir ? 'মুসাফির (কসর পড়ুন)' : 'মুকিম (পূর্ণ নামাজ)'),
+                    !hasHome
+                        ? 'বাড়ি সেট করুন'
+                        : (roadDistanceKm == null
+                            ? 'অপেক্ষমাণ'
+                            : (isMusafir ? 'মুসাফির (কসর পড়ুন)' : 'মুকিম (পূর্ণ নামাজ)')),
                     style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    roadDistanceKm == null
+                    !hasHome
                         ? statusMessage
                         : (isMusafir
                             ? 'যোহর, আসর ও এশার ফরজ ২ রাকাত'
@@ -182,10 +213,27 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                title: const Text('ওয়াতনে আসলি (বাড়ি)'),
+                subtitle: Text(
+                  hasHome
+                      ? '${homeLat!.toStringAsFixed(4)}, ${homeLng!.toStringAsFixed(4)}'
+                      : 'সেভ করা নেই',
+                ),
+                trailing: hasHome
+                    ? TextButton(
+                        onPressed: loading ? null : _clearHomeLocation,
+                        child: const Text('রিসেট'),
+                      )
+                    : null,
+              ),
+            ),
             Card(
               child: ListTile(
                 title: const Text('সড়কপথে দূরত্ব'),
+                subtitle: Text(statusMessage),
                 trailing: Text(
                   roadDistanceKm == null ? '--' : '${dist.toStringAsFixed(2)} কিমি',
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
@@ -201,12 +249,21 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
                 ),
               ),
             ),
+            if (currentLat != null && currentLng != null)
+              Card(
+                child: ListTile(
+                  title: const Text('বর্তমান GPS কোঅর্ডিনেট'),
+                  subtitle: Text(
+                    '${currentLat!.toStringAsFixed(4)}, ${currentLng!.toStringAsFixed(4)}',
+                  ),
+                ),
+              ),
             SwitchListTile(
               title: const Text('গন্তব্যে ১৫ দিনের কম থাকব'),
               value: stayLessThan15Days,
               onChanged: _toggleStayIntent,
             ),
-            const Spacer(),
+            const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
               child: OutlinedButton(
