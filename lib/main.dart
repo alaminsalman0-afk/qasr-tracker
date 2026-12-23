@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +11,79 @@ void main() {
 }
 
 enum AppLang { bn, en, ar }
+
+enum MosqueThemeId { emerald, sandstone, midnight }
+
+class MosqueThemeSpec {
+  final MosqueThemeId id;
+  final String key;
+  final String bn;
+  final String en;
+  final String ar;
+  final Color primary;
+  final Color secondary;
+  final Color accent;
+  final Color textSub;
+
+  const MosqueThemeSpec({
+    required this.id,
+    required this.key,
+    required this.bn,
+    required this.en,
+    required this.ar,
+    required this.primary,
+    required this.secondary,
+    required this.accent,
+    required this.textSub,
+  });
+
+  String label(AppLang lang) {
+    switch (lang) {
+      case AppLang.bn:
+        return bn;
+      case AppLang.en:
+        return en;
+      case AppLang.ar:
+        return ar;
+    }
+  }
+}
+
+const List<MosqueThemeSpec> kThemes = [
+  MosqueThemeSpec(
+    id: MosqueThemeId.emerald,
+    key: 'emerald',
+    bn: 'এমারেল্ড গম্বুজ',
+    en: 'Emerald Dome',
+    ar: 'قبة زمردية',
+    primary: Color(0xFF0B5D56),
+    secondary: Color(0xFF137A70),
+    accent: Color(0xFFA7F3D0),
+    textSub: Color(0xFFE6F4F1),
+  ),
+  MosqueThemeSpec(
+    id: MosqueThemeId.sandstone,
+    key: 'sandstone',
+    bn: 'স্যান্ডস্টোন মেহরাব',
+    en: 'Sandstone Mihrab',
+    ar: 'محراب رملي',
+    primary: Color(0xFF7C4A21),
+    secondary: Color(0xFFB45309),
+    accent: Color(0xFFFDE68A),
+    textSub: Color(0xFFFEF3C7),
+  ),
+  MosqueThemeSpec(
+    id: MosqueThemeId.midnight,
+    key: 'midnight',
+    bn: 'মিডনাইট স্থাপত্য',
+    en: 'Midnight Mashrabiya',
+    ar: 'مشربية ليلية',
+    primary: Color(0xFF0F2942),
+    secondary: Color(0xFF1E4D6B),
+    accent: Color(0xFF93C5FD),
+    textSub: Color(0xFFDBEAFE),
+  ),
+];
 
 class RegionPreset {
   final String code;
@@ -55,10 +130,10 @@ class QasrTrackerApp extends StatefulWidget {
 
 class _QasrTrackerAppState extends State<QasrTrackerApp> {
   AppLang _lang = AppLang.bn;
+  MosqueThemeId _themeId = MosqueThemeId.emerald;
 
-  void _changeLang(AppLang lang) {
-    setState(() => _lang = lang);
-  }
+  MosqueThemeSpec get _spec =>
+      kThemes.firstWhere((t) => t.id == _themeId, orElse: () => kThemes.first);
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +145,7 @@ class _QasrTrackerAppState extends State<QasrTrackerApp> {
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFFF4F7F6),
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0B5D56),
+          seedColor: _spec.primary,
           surface: Colors.white,
         ),
       ),
@@ -80,16 +155,29 @@ class _QasrTrackerAppState extends State<QasrTrackerApp> {
           child: child!,
         );
       },
-      home: TrackerHomePage(lang: _lang, onLangChanged: _changeLang),
+      home: TrackerHomePage(
+        lang: _lang,
+        themeId: _themeId,
+        onLangChanged: (lang) => setState(() => _lang = lang),
+        onThemeChanged: (id) => setState(() => _themeId = id),
+      ),
     );
   }
 }
 
 class TrackerHomePage extends StatefulWidget {
   final AppLang lang;
+  final MosqueThemeId themeId;
   final ValueChanged<AppLang> onLangChanged;
+  final ValueChanged<MosqueThemeId> onThemeChanged;
 
-  const TrackerHomePage({super.key, required this.lang, required this.onLangChanged});
+  const TrackerHomePage({
+    super.key,
+    required this.lang,
+    required this.themeId,
+    required this.onLangChanged,
+    required this.onThemeChanged,
+  });
 
   @override
   State<TrackerHomePage> createState() => _TrackerHomePageState();
@@ -98,11 +186,15 @@ class TrackerHomePage extends StatefulWidget {
 class _TrackerHomePageState extends State<TrackerHomePage> {
   double? homeLat;
   double? homeLng;
+  String? homeLabel;
   double? roadDistanceKm;
   bool stayLessThan15Days = true;
   bool loading = false;
   String regionCode = 'BD';
   String statusKey = 'need_home';
+
+  MosqueThemeSpec get _theme =>
+      kThemes.firstWhere((t) => t.id == widget.themeId, orElse: () => kThemes.first);
 
   RegionPreset get _region =>
       kRegions.firstWhere((r) => r.code == regionCode, orElse: () => kRegions.first);
@@ -127,16 +219,32 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
       'not_set': {'bn': 'সেভ করা নেই', 'en': 'Not set', 'ar': 'غير محدد'},
       'reset': {'bn': 'রিসেট', 'en': 'Reset', 'ar': 'إعادة'},
       'distance': {'bn': 'সড়কপথে দূরত্ব', 'en': 'Road Distance', 'ar': 'المسافة البرية'},
-      'region': {'bn': 'দেশ / রিজিওন', 'en': 'Country / Region', 'ar': 'الدولة / المنطقة'},
+      'region': {'bn': 'দেশ / রিজিওন', 'en': 'Region', 'ar': 'المنطقة'},
+      'theme': {'bn': 'ইসলামিক থিম', 'en': 'Islamic Theme', 'ar': 'السمة الإسلامية'},
       'under_15': {
         'bn': 'গন্তব্যে ১৫ দিনের কম থাকব',
         'en': 'Staying less than 15 days',
         'ar': 'إقامة أقل من ١٥ يوماً',
       },
-      'set_home': {
+      'set_home_gps': {
         'bn': 'বর্তমান স্থানকে বাড়ি সেট করুন',
         'en': 'Set Current Location as Home',
         'ar': 'تعيين الموقع الحالي كوطن',
+      },
+      'paste_maps': {
+        'bn': 'Google Maps লিংক/কপি থেকে বাড়ি সেট করুন',
+        'en': 'Set Home from Copied Maps Link',
+        'ar': 'تعيين الوطن من رابط خرائط منسوخ',
+      },
+      'maps_guide': {
+        'bn': 'Google Maps-এ পিন ধরে Share বা কোঅর্ডিনেট কপি করুন, তারপর এই বাটনে চাপুন।',
+        'en': 'Pin in Google Maps, share or copy coordinates, then tap here.',
+        'ar': 'حدّد الموقع في خرائط جوجل وانسخ الرابط أو الإحداثيات ثم اضغط هنا.',
+      },
+      'bad_link': {
+        'bn': 'ক্লিপবোর্ডে lat,lng লিংক পাওয়া যায়নি',
+        'en': 'No valid lat,lng found in clipboard',
+        'ar': 'لم يتم العثور على إحداثيات صالحة',
       },
       'update': {'bn': 'দূরত্ব আপডেট করুন', 'en': 'Update Distance', 'ar': 'تحديث المسافة'},
       'updating': {'bn': 'আপডেট হচ্ছে...', 'en': 'Updating...', 'ar': 'جاري التحديث...'},
@@ -144,7 +252,7 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
       'perm_denied': {'bn': 'পারমিশন প্রয়োজন', 'en': 'Permission required', 'ar': 'يلزم الإذن'},
       'net_err': {'bn': 'ইন্টারনেট চেক করুন', 'en': 'Check internet', 'ar': 'تحقق من الإنترنت'},
       'done': {'bn': 'আপডেট সম্পন্ন', 'en': 'Updated', 'ar': 'تم التحديث'},
-      'km': {'bn': 'কিমি', 'en': 'km', 'en_short': 'km', 'ar': 'كم'},
+      'km': {'bn': 'কিমি', 'en': 'km', 'ar': 'كم'},
       'mi': {'bn': 'মাইল', 'en': 'mi', 'ar': 'ميل'},
       'threshold_note': {
         'bn': 'হানাফী মানদণ্ড: ৭৭.২৫ কিমি',
@@ -162,7 +270,7 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
   String _fmtDist(double km) {
     final val = _region.useMiles ? km * 0.621371 : km;
     final unit = _region.useMiles ? _t('mi') : _t('km');
-    return '${val.toStringAsFixed(2)} $unit';
+    return '${val.toStringAsFixed(2)}$unit';
   }
 
   @override
@@ -174,17 +282,24 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
   Future<void> _syncWidget(SharedPreferences prefs, double distKm) async {
     final hasHome = homeLat != null && homeLng != null;
     final isMusafir = hasHome && distKm >= _region.thresholdKm && stayLessThan15Days;
-    final statusText = !hasHome ? _t('need_home') : (isMusafir ? _t('musafir') : _t('mukim'));
-    final distText = hasHome ? _fmtDist(distKm) : '--';
-    await prefs.setString('widget_status', statusText);
-    await prefs.setString('widget_distance', distText);
+    await prefs.setString(
+      'widget_status',
+      !hasHome ? _t('need_home') : (isMusafir ? _t('musafir') : _t('mukim')),
+    );
+    await prefs.setString('widget_distance', hasHome ? _fmtDist(distKm) : '--');
+    await prefs.setString('widget_theme', _theme.key);
   }
 
   Future<void> _loadSaved() async {
     final prefs = await SharedPreferences.getInstance();
+    final savedTheme = prefs.getString('widget_theme') ?? 'emerald';
+    final matched = kThemes.firstWhere((t) => t.key == savedTheme, orElse: () => kThemes.first);
+    widget.onThemeChanged(matched.id);
+
     setState(() {
       homeLat = prefs.getDouble('home_lat');
       homeLng = prefs.getDouble('home_lng');
+      homeLabel = prefs.getString('home_label');
       stayLessThan15Days = prefs.getBool('stay_less_15') ?? true;
       regionCode = prefs.getString('region_code') ?? 'BD';
       statusKey = (homeLat == null || homeLng == null) ? 'need_home' : 'done';
@@ -196,284 +311,24 @@ class _TrackerHomePageState extends State<TrackerHomePage> {
     }
   }
 
-  Future<bool> _ensurePerm() async {
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      setState(() => statusKey = 'loc_off');
-      return false;
-    }
-    var p = await Geolocator.checkPermission();
-    if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
-    if (p == LocationPermission.denied || p == LocationPermission.deniedForever) {
-      setState(() => statusKey = 'perm_denied');
-      return false;
-    }
-    return true;
-  }
-
-  Future<void> _setHome() async {
-    if (!await _ensurePerm()) return;
-    setState(() {
-      loading = true;
-      statusKey = 'updating';
-    });
-    try {
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-      );
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble('home_lat', pos.latitude);
-      await prefs.setDouble('home_lng', pos.longitude);
-      setState(() {
-        homeLat = pos.latitude;
-        homeLng = pos.longitude;
-        roadDistanceKm = 0;
-        statusKey = 'done';
-      });
-      await _syncWidget(prefs, 0);
-    } catch (_) {
-      setState(() => statusKey = 'net_err');
-    } finally {
-      setState(() => loading = false);
-    }
-  }
-
-  Future<void> _clearHome() async {
+  Future<void> _saveHome(double lat, double lng, String label) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('home_lat');
-    await prefs.remove('home_lng');
+    await prefs.setDouble('home_lat', lat);
+    await prefs.setDouble('home_lng', lng);
+    await prefs.setString('home_label', label);
     setState(() {
-      homeLat = null;
-      homeLng = null;
+      homeLat = lat;
+      homeLng = lng;
+      homeLabel = label;
       roadDistanceKm = null;
-      statusKey = 'need_home';
+      statusKey = 'done';
     });
     await _syncWidget(prefs, 0);
+    await _updateDistance();
   }
 
-  Future<void> _updateDistance() async {
-    if (homeLat == null || homeLng == null) {
-      setState(() => statusKey = 'need_home');
-      return;
-    }
-    if (!await _ensurePerm()) return;
-    setState(() {
-      loading = true;
-      statusKey = 'updating';
-    });
-    try {
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-      );
-      final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/$homeLng,$homeLat;${pos.longitude},${pos.latitude}?overview=false',
-      );
-      final res = await http.get(url);
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
-        final routes = data['routes'] as List<dynamic>?;
-        if (routes != null && routes.isNotEmpty) {
-          final km = (routes[0]['distance'] as num).toDouble() / 1000.0;
-          final prefs = await SharedPreferences.getInstance();
-          setState(() {
-            roadDistanceKm = km;
-            statusKey = 'done';
-          });
-          await _syncWidget(prefs, km);
-          return;
-        }
-      }
-      setState(() => statusKey = 'net_err');
-    } catch (_) {
-      setState(() => statusKey = 'net_err');
-    } finally {
-      setState(() => loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final hasHome = homeLat != null && homeLng != null;
-    final dist = roadDistanceKm ?? 0;
-    final isMusafir =
-        hasHome && roadDistanceKm != null && dist >= _region.thresholdKm && stayLessThan15Days;
-    final progress = (dist / _region.thresholdKm).clamp(0.0, 1.0);
-
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0B5D56),
-        foregroundColor: Colors.white,
-        title: Text(_t('title'), style: const TextStyle(fontWeight: FontWeight.w600)),
-        actions: [
-          PopupMenuButton<AppLang>(
-            icon: const Icon(Icons.translate),
-            onSelected: (lang) async {
-              widget.onLangChanged(lang);
-              final prefs = await SharedPreferences.getInstance();
-              await _syncWidget(prefs, roadDistanceKm ?? 0);
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: AppLang.bn, child: Text('বাংলা')),
-              PopupMenuItem(value: AppLang.en, child: Text('English')),
-              PopupMenuItem(value: AppLang.ar, child: Text('العربية')),
-            ],
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: isMusafir
-                    ? [const Color(0xFF92400E), const Color(0xFFB45309)]
-                    : [const Color(0xFF0B5D56), const Color(0xFF137A70)],
-              ),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  !hasHome ? _t('need_home') : (isMusafir ? _t('musafir') : _t('mukim')),
-                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  !hasHome ? _t(statusKey) : (isMusafir ? _t('qasr_hint') : _t('mukim_hint')),
-                  style: const TextStyle(color: Color(0xFFE6F4F1), fontSize: 13),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  hasHome ? _fmtDist(dist) : '--',
-                  style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(_t('distance'), style: const TextStyle(color: Color(0xFFCCE7E3), fontSize: 12)),
-                const SizedBox(height: 14),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: hasHome ? progress : 0,
-                    minHeight: 7,
-                    backgroundColor: Colors.white24,
-                    valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          _CardBox(
-            child: Row(
-              children: [
-                const Icon(Icons.public, color: Color(0xFF0B5D56)),
-                const SizedBox(width: 12),
-                Expanded(child: Text(_t('region'))),
-                DropdownButton<String>(
-                  value: regionCode,
-                  underline: const SizedBox.shrink(),
-                  items: kRegions
-                      .map((r) => DropdownMenuItem(value: r.code, child: Text(r.label(widget.lang))))
-                      .toList(),
-                  onChanged: (val) async {
-                    if (val == null) return;
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setString('region_code', val);
-                    setState(() => regionCode = val);
-                    await _syncWidget(prefs, roadDistanceKm ?? 0);
-                  },
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          _CardBox(
-            child: Row(
-              children: [
-                const Icon(Icons.home_outlined, color: Color(0xFF0B5D56)),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_t('home'), style: const TextStyle(fontWeight: FontWeight.w600)),
-                      Text(
-                        hasHome
-                            ? '${homeLat!.toStringAsFixed(4)}, ${homeLng!.toStringAsFixed(4)}'
-                            : _t('not_set'),
-                        style: const TextStyle(fontSize: 12, color: Colors.black54),
-                      ),
-                    ],
-                  ),
-                ),
-                if (hasHome)
-                  TextButton(onPressed: loading ? null : _clearHome, child: Text(_t('reset'))),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          _CardBox(
-            child: SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(_t('under_15')),
-              value: stayLessThan15Days,
-              onChanged: (v) async {
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setBool('stay_less_15', v);
-                setState(() => stayLessThan15Days = v);
-                await _syncWidget(prefs, roadDistanceKm ?? 0);
-              },
-            ),
-          ),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: loading ? null : _setHome,
-            icon: const Icon(Icons.my_location),
-            label: Text(_t('set_home')),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-          ),
-          const SizedBox(height: 10),
-          FilledButton.icon(
-            onPressed: loading ? null : _updateDistance,
-            icon: const Icon(Icons.sync),
-            label: Text(loading ? _t('updating') : _t('update')),
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF0B5D56),
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '${_t('threshold_note')}  •  ${_t(statusKey)}',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12, color: Colors.black54),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CardBox extends StatelessWidget {
-  final Widget child;
-  const _CardBox({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8E6)),
-      ),
-      child: child,
-    );
-  }
-}
+  (double, double)? _parseLatLng(String raw) {
+    final patterns = [
+      RegExp(r'@(-?\d+\.\d+),\s*(-?\d+\.\d+)'),
+      RegExp(r'[?&](?:q|query|ll)=(-?\d+\.\d+),\s*(-?\d+\.\d+)'),
+      RegExp(r'(-?\d{1,2}\.\d+)\s*
