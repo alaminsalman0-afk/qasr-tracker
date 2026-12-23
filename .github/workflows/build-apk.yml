@@ -31,12 +31,15 @@ jobs:
             flutter create --platforms=android .
           fi
 
-      - name: Add location permissions to AndroidManifest
+      - name: Configure AndroidManifest permissions and app name
         run: |
           python3 -c '
+          import re
           from pathlib import Path
+
           p = Path("android/app/src/main/AndroidManifest.xml")
           text = p.read_text(encoding="utf-8")
+
           perms = [
               "<uses-permission android:name=\"android.permission.INTERNET\"/>",
               "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>",
@@ -45,7 +48,74 @@ jobs:
           for perm in perms:
               if perm not in text:
                   text = text.replace("<application", perm + "\n    <application", 1)
+
+          app_name = "কসর ও মুকিম"
+          if "android:label=" in text:
+              text = re.sub(r"android:label=\"[^\"]*\"", f"android:label=\"{app_name}\"", text, count=1)
+          else:
+              text = text.replace("<application", f"<application android:label=\"{app_name}\"", 1)
+
           p.write_text(text, encoding="utf-8")
+          '
+
+      - name: Generate Custom Mosque App Icon
+        run: |
+          python3 -c '
+          import subprocess, sys
+          from pathlib import Path
+
+          try:
+              from PIL import Image, ImageDraw
+          except ImportError:
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pillow"])
+              from PIL import Image, ImageDraw
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          res_root = Path("android/app/src/main/res")
+
+          for folder, size in sizes.items():
+              img = Image.new("RGBA", (size, size), (11, 93, 86, 255))
+              draw = ImageDraw.Draw(img)
+
+              pad = max(2, size // 16)
+              draw.rounded_rectangle(
+                  [pad, pad, size - pad, size - pad],
+                  radius=size // 5,
+                  outline=(167, 243, 208, 170),
+                  width=max(1, size // 36),
+              )
+
+              dome_top = int(size * 0.30)
+              dome_bottom = int(size * 0.82)
+              draw.pieslice(
+                  [int(size * 0.22), dome_top, int(size * 0.78), dome_bottom + int(size * 0.25)],
+                  180,
+                  360,
+                  fill=(255, 255, 255, 238),
+              )
+              draw.rectangle(
+                  [int(size * 0.22), int(size * 0.56), int(size * 0.78), dome_bottom],
+                  fill=(255, 255, 255, 238),
+              )
+
+              draw.rectangle(
+                  [int(size * 0.14), int(size * 0.38), int(size * 0.21), dome_bottom],
+                  fill=(167, 243, 208, 235),
+              )
+              draw.rectangle(
+                  [int(size * 0.79), int(size * 0.38), int(size * 0.86), dome_bottom],
+                  fill=(167, 243, 208, 235),
+              )
+
+              out_dir = res_root / folder
+              out_dir.mkdir(parents=True, exist_ok=True)
+              img.save(out_dir / "ic_launcher.png")
           '
 
       - name: Add Resizable Themed Android Home Screen Widget
@@ -61,189 +131,4 @@ jobs:
                   <shape android:shape="rectangle">
                       <gradient android:startColor="#0B5D56" android:endColor="#137A70" android:angle="315"/>
                       <corners android:radius="20dp"/>
-                  </shape>
-              </item>
-              <item android:top="16dp" android:left="12dp" android:right="12dp" android:bottom="-28dp">
-                  <shape android:shape="oval">
-                      <solid android:color="#22A7F3D0"/>
-                  </shape>
-              </item>
-          </layer-list>
-          EOF
-
-          cat << 'EOF' > android/app/src/main/res/drawable/widget_bg_sandstone.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-              <item>
-                  <shape android:shape="rectangle">
-                      <gradient android:startColor="#7C4A21" android:endColor="#B45309" android:angle="315"/>
-                      <corners android:radius="20dp"/>
-                  </shape>
-              </item>
-              <item android:top="16dp" android:left="12dp" android:right="12dp" android:bottom="-28dp">
-                  <shape android:shape="oval">
-                      <solid android:color="#22FDE68A"/>
-                  </shape>
-              </item>
-          </layer-list>
-          EOF
-
-          cat << 'EOF' > android/app/src/main/res/drawable/widget_bg_midnight.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-              <item>
-                  <shape android:shape="rectangle">
-                      <gradient android:startColor="#0F2942" android:endColor="#1E4D6B" android:angle="315"/>
-                      <corners android:radius="20dp"/>
-                  </shape>
-              </item>
-              <item android:top="16dp" android:left="12dp" android:right="12dp" android:bottom="-28dp">
-                  <shape android:shape="oval">
-                      <solid android:color="#2293C5FD"/>
-                  </shape>
-              </item>
-          </layer-list>
-          EOF
-
-          cat << 'EOF' > android/app/src/main/res/layout/qasr_widget.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              android:id="@+id/widget_root"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent"
-              android:background="@drawable/widget_bg_emerald"
-              android:padding="10dp">
-
-              <LinearLayout
-                  android:layout_width="match_parent"
-                  android:layout_height="match_parent"
-                  android:orientation="vertical"
-                  android:gravity="center">
-
-                  <TextView
-                      android:id="@+id/widget_status"
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:text="Mukim"
-                      android:textColor="#FFFFFF"
-                      android:textSize="15sp"
-                      android:textStyle="bold"
-                      android:maxLines="1"
-                      android:ellipsize="end" />
-
-                  <TextView
-                      android:id="@+id/widget_distance"
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:text="0.00 km"
-                      android:textColor="#E6F4F1"
-                      android:textSize="12sp"
-                      android:maxLines="1"
-                      android:ellipsize="end"
-                      android:layout_marginTop="2dp" />
-              </LinearLayout>
-          </FrameLayout>
-          EOF
-
-          cat << 'EOF' > android/app/src/main/res/xml/qasr_widget_info.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:minWidth="110dp"
-              android:minHeight="56dp"
-              android:minResizeWidth="110dp"
-              android:minResizeHeight="56dp"
-              android:targetCellWidth="2"
-              android:targetCellHeight="1"
-              android:updatePeriodMillis="1800000"
-              android:initialLayout="@layout/qasr_widget"
-              android:resizeMode="horizontal|vertical"
-              android:widgetCategory="home_screen" />
-          EOF
-
-          python3 -c '
-          import re
-          from pathlib import Path
-          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
-          manifest = manifest_path.read_text(encoding="utf-8")
-
-          pkg_match = re.search(r"package=\"([^\"]+)\"", manifest)
-          pkg = pkg_match.group(1) if pkg_match else "com.example.qasr_tracker"
-          pkg_path = pkg.replace(".", "/")
-
-          kt_dir = Path(f"android/app/src/main/kotlin/{pkg_path}")
-          kt_dir.mkdir(parents=True, exist_ok=True)
-
-          kt_code = f"""package {pkg}
-
-          import android.appwidget.AppWidgetManager
-          import android.appwidget.AppWidgetProvider
-          import android.content.Context
-          import android.os.Bundle
-          import android.util.TypedValue
-          import android.widget.RemoteViews
-
-          class QasrWidgetProvider : AppWidgetProvider() {{
-              override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {{
-                  for (appWidgetId in appWidgetIds) {{
-                      renderWidget(context, appWidgetManager, appWidgetId, appWidgetManager.getAppWidgetOptions(appWidgetId))
-                  }}
-              }}
-
-              override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {{
-                  renderWidget(context, appWidgetManager, appWidgetId, newOptions)
-              }}
-
-              private fun renderWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, options: Bundle?) {{
-                  val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-                  val status = prefs.getString("flutter.widget_status", "Open App") ?: "Open App"
-                  val distance = prefs.getString("flutter.widget_distance", "--") ?: "--"
-                  val theme = prefs.getString("flutter.widget_theme", "emerald") ?: "emerald"
-
-                  val bgRes = when (theme) {{
-                      "sandstone" -> R.drawable.widget_bg_sandstone
-                      "midnight" -> R.drawable.widget_bg_midnight
-                      else -> R.drawable.widget_bg_emerald
-                  }}
-
-                  val minHeight = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) ?: 70
-                  val isCompact = minHeight < 68
-
-                  val views = RemoteViews(context.packageName, R.layout.qasr_widget)
-                  views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
-                  views.setTextViewText(R.id.widget_status, status)
-                  views.setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_SP, if (isCompact) 13f else 16f)
-                  views.setTextViewText(R.id.widget_distance, distance)
-                  views.setViewVisibility(R.id.widget_distance, if (isCompact) android.view.View.GONE else android.view.View.VISIBLE)
-                  appWidgetManager.updateAppWidget(appWidgetId, views)
-              }}
-          }}
-          """
-          (kt_dir / "QasrWidgetProvider.kt").write_text(kt_code, encoding="utf-8")
-
-          receiver = """
-                  <receiver android:name=".QasrWidgetProvider" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.appwidget.provider"
-                          android:resource="@xml/qasr_widget_info" />
-                  </receiver>
-          """
-          if "QasrWidgetProvider" not in manifest:
-              manifest = manifest.replace("</application>", receiver + "\n    </application>", 1)
-              manifest_path.write_text(manifest, encoding="utf-8")
-          '
-
-      - name: Get dependencies
-        run: flutter pub get
-
-      - name: Build Split APK (arm64-v8a)
-        run: flutter build apk --release --target-platform android-arm64
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: qasr-tracker-apk
-          path: build/app/outputs/flutter-apk/*.apk
-          if-no-files-found: error
+                  </
