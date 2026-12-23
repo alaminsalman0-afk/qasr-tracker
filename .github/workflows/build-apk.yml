@@ -33,7 +33,7 @@ jobs:
 
       - name: Configure AndroidManifest permissions and app name
         run: |
-          python3 -c '
+          python3 - << 'EOF'
           import re
           from pathlib import Path
 
@@ -41,9 +41,9 @@ jobs:
           text = p.read_text(encoding="utf-8")
 
           perms = [
-              "<uses-permission android:name=\"android.permission.INTERNET\"/>",
-              "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>",
-              "<uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\"/>",
+              '<uses-permission android:name="android.permission.INTERNET"/>',
+              '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>',
+              '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>',
           ]
           for perm in perms:
               if perm not in text:
@@ -51,24 +51,40 @@ jobs:
 
           app_name = "কসর ও মুকিম"
           if "android:label=" in text:
-              text = re.sub(r"android:label=\"[^\"]*\"", f"android:label=\"{app_name}\"", text, count=1)
+              text = re.sub(r'android:label="[^"]*"', f'android:label="{app_name}"', text, count=1)
           else:
-              text = text.replace("<application", f"<application android:label=\"{app_name}\"", 1)
+              text = text.replace("<application", f'<application android:label="{app_name}"', 1)
 
           p.write_text(text, encoding="utf-8")
-          '
+          EOF
 
       - name: Generate Custom Mosque App Icon
         run: |
-          python3 -c '
-          import subprocess, sys
+          python3 - << 'EOF'
+          import struct, zlib
           from pathlib import Path
 
-          try:
-              from PIL import Image, ImageDraw
-          except ImportError:
-              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pillow"])
-              from PIL import Image, ImageDraw
+          def write_png(path: Path, width: int, height: int, rgba_bytes: bytes) -> None:
+              raw = bytearray()
+              stride = width * 4
+              for y in range(height):
+                  raw.append(0)
+                  start = y * stride
+                  raw.extend(rgba_bytes[start:start + stride])
+
+              def chunk(tag: bytes, data: bytes) -> bytes:
+                  crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+
+              ihdr = struct.pack("!IIBBBBB", width, height, 8, 6, 0, 0, 0)
+              idat = zlib.compress(bytes(raw), level=9)
+              png = (
+                  b"\x89PNG\r\n\x1a\n"
+                  + chunk(b"IHDR", ihdr)
+                  + chunk(b"IDAT", idat)
+                  + chunk(b"IEND", b"")
+              )
+              path.write_bytes(png)
 
           sizes = {
               "mipmap-mdpi": 48,
@@ -80,43 +96,54 @@ jobs:
           res_root = Path("android/app/src/main/res")
 
           for folder, size in sizes.items():
-              img = Image.new("RGBA", (size, size), (11, 93, 86, 255))
-              draw = ImageDraw.Draw(img)
+              buf = bytearray(size * size * 4)
+
+              def set_px(x: int, y: int, r: int, g: int, b: int, a: int = 255) -> None:
+                  if 0 <= x < size and 0 <= y < size:
+                      idx = (y * size + x) * 4
+                      buf[idx] = r
+                      buf[idx + 1] = g
+                      buf[idx + 2] = b
+                      buf[idx + 3] = a
+
+              for y in range(size):
+                  for x in range(size):
+                      set_px(x, y, 11, 93, 86, 255)
 
               pad = max(2, size // 16)
-              draw.rounded_rectangle(
-                  [pad, pad, size - pad, size - pad],
-                  radius=size // 5,
-                  outline=(167, 243, 208, 170),
-                  width=max(1, size // 36),
-              )
+              bw = max(1, size // 32)
+              for i in range(pad, size - pad):
+                  for w in range(bw):
+                      set_px(i, pad + w, 167, 243, 208, 220)
+                      set_px(i, size - pad - 1 - w, 167, 243, 208, 220)
+                      set_px(pad + w, i, 167, 243, 208, 220)
+                      set_px(size - pad - 1 - w, i, 167, 243, 208, 220)
 
-              dome_top = int(size * 0.30)
-              dome_bottom = int(size * 0.82)
-              draw.pieslice(
-                  [int(size * 0.22), dome_top, int(size * 0.78), dome_bottom + int(size * 0.25)],
-                  180,
-                  360,
-                  fill=(255, 255, 255, 238),
-              )
-              draw.rectangle(
-                  [int(size * 0.22), int(size * 0.56), int(size * 0.78), dome_bottom],
-                  fill=(255, 255, 255, 238),
-              )
+              cx = size / 2.0
+              base_y = int(size * 0.80)
+              for x in range(int(size * 0.16), int(size * 0.23)):
+                  for y in range(int(size * 0.36), base_y):
+                      set_px(x, y, 167, 243, 208, 255)
+              for x in range(int(size * 0.77), int(size * 0.84)):
+                  for y in range(int(size * 0.36), base_y):
+                      set_px(x, y, 167, 243, 208, 255)
 
-              draw.rectangle(
-                  [int(size * 0.14), int(size * 0.38), int(size * 0.21), dome_bottom],
-                  fill=(167, 243, 208, 235),
-              )
-              draw.rectangle(
-                  [int(size * 0.79), int(size * 0.38), int(size * 0.86), dome_bottom],
-                  fill=(167, 243, 208, 235),
-              )
+              rx = size * 0.27
+              dome_cy = size * 0.56
+              for y in range(int(size * 0.30), base_y):
+                  for x in range(int(size * 0.23), int(size * 0.77)):
+                      if y >= int(size * 0.56):
+                          set_px(x, y, 255, 255, 255, 255)
+                      else:
+                          dx = (x - cx) / rx
+                          dy = (y - dome_cy) / (size * 0.26)
+                          if dx * dx + dy * dy <= 1.0:
+                              set_px(x, y, 255, 255, 255, 255)
 
               out_dir = res_root / folder
               out_dir.mkdir(parents=True, exist_ok=True)
-              img.save(out_dir / "ic_launcher.png")
-          '
+              write_png(out_dir / "ic_launcher.png", size, size, bytes(buf))
+          EOF
 
       - name: Add Resizable Themed Android Home Screen Widget
         run: |
@@ -230,13 +257,14 @@ jobs:
               android:widgetCategory="home_screen" />
           EOF
 
-          python3 -c '
+          python3 - << 'EOF'
           import re
           from pathlib import Path
+
           manifest_path = Path("android/app/src/main/AndroidManifest.xml")
           manifest = manifest_path.read_text(encoding="utf-8")
 
-          pkg_match = re.search(r"package=\"([^\"]+)\"", manifest)
+          pkg_match = re.search(r'package="([^"]+)"', manifest)
           pkg = pkg_match.group(1) if pkg_match else "com.example.qasr_tracker"
           pkg_path = pkg.replace(".", "/")
 
@@ -303,7 +331,7 @@ jobs:
           if "QasrWidgetProvider" not in manifest:
               manifest = manifest.replace("</application>", receiver + "\n    </application>", 1)
               manifest_path.write_text(manifest, encoding="utf-8")
-          '
+          EOF
 
       - name: Get dependencies
         run: flutter pub get
