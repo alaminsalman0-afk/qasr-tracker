@@ -31,7 +31,7 @@ jobs:
             flutter create --platforms=android .
           fi
 
-      - name: Ensure pubspec dependencies and Android minSdk
+      - name: Ensure pubspec dependencies and Android SDK config
         run: |
           python3 - << 'EOF'
           from pathlib import Path
@@ -64,6 +64,10 @@ jobs:
                   g = gradle_path.read_text(encoding="utf-8")
                   g = re.sub(r"minSdk\s*=?\s*\d+", "minSdk = 21", g)
                   g = re.sub(r"minSdkVersion\s+\d+", "minSdkVersion 21", g)
+                  g = re.sub(r"compileSdk\s*=?\s*\d+", "compileSdk = 35", g)
+                  g = re.sub(r"compileSdkVersion\s+\d+", "compileSdkVersion 35", g)
+                  g = re.sub(r"targetSdk\s*=?\s*\d+", "targetSdk = 35", g)
+                  g = re.sub(r"targetSdkVersion\s+\d+", "targetSdkVersion 35", g)
                   gradle_path.write_text(g, encoding="utf-8")
           EOF
 
@@ -300,10 +304,26 @@ jobs:
           manifest_path = Path("android/app/src/main/AndroidManifest.xml")
           manifest = manifest_path.read_text(encoding="utf-8")
 
+          pkg = None
           pkg_match = re.search(r'package="([^"]+)"', manifest)
-          pkg = pkg_match.group(1) if pkg_match else "com.example.qasr_tracker"
-          pkg_path = pkg.replace(".", "/")
+          if pkg_match:
+              pkg = pkg_match.group(1)
 
+          for gradle_path in [
+              Path("android/app/build.gradle.kts"),
+              Path("android/app/build.gradle"),
+          ]:
+              if gradle_path.exists():
+                  g = gradle_path.read_text(encoding="utf-8")
+                  ns_match = re.search(r'namespace\s*=?\s*["\']([^"\']+)["\']', g)
+                  if ns_match:
+                      pkg = ns_match.group(1)
+                      break
+
+          if not pkg:
+              pkg = "com.example.qasr_tracker"
+
+          pkg_path = pkg.replace(".", "/")
           kt_dir = Path(f"android/app/src/main/kotlin/{pkg_path}")
           kt_dir.mkdir(parents=True, exist_ok=True)
 
@@ -314,6 +334,7 @@ jobs:
           import android.content.Context
           import android.os.Bundle
           import android.util.TypedValue
+          import android.view.View
           import android.widget.RemoteViews
 
           class QasrWidgetProvider : AppWidgetProvider() {{
@@ -347,7 +368,7 @@ jobs:
                   views.setTextViewText(R.id.widget_status, status)
                   views.setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_SP, if (isCompact) 13f else 16f)
                   views.setTextViewText(R.id.widget_distance, distance)
-                  views.setViewVisibility(R.id.widget_distance, if (isCompact) android.view.View.GONE else android.view.View.VISIBLE)
+                  views.setViewVisibility(R.id.widget_distance, if (isCompact) View.GONE else View.VISIBLE)
                   appWidgetManager.updateAppWidget(appWidgetId, views)
               }}
           }}
@@ -373,7 +394,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Split APK (arm64-v8a)
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64 --no-tree-shake-icons
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
